@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transaction Patterns Dashboard | Seata TCC vs Saga</title>
+    <!-- Google Font: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="glow-container">
+        <div class="glow-orb orb-1"></div>
+        <div class="glow-orb orb-2"></div>
+        <div class="glow-orb orb-3"></div>
+    </div>
+
+    <header>
+        <div class="header-content">
+            <div class="logo-area">
+                <span class="logo-icon">⇄</span>
+                <div>
+                    <h1>TX-OS Dashboard</h1>
+                    <p>Hệ thống mô phỏng & so sánh: Seata TCC vs Saga Pattern</p>
+                </div>
+            </div>
+            <button class="btn btn-reset" id="btn-reset" onclick="resetData()">
+                <span class="btn-icon">↺</span> Reset Hệ Thống
+            </button>
+        </div>
+    </header>
+
+    <main class="container">
+        <!-- SECTION 1: ACCOUNT BALANCES -->
+        <section class="accounts-section">
+            <h2 class="section-title">Trạng thái Tài khoản (Database Accounts)</h2>
+            <div class="accounts-grid" id="accounts-container">
+                <!-- Account Cards will be dynamically inserted here -->
+                <div class="account-card loading">Đang tải dữ liệu tài khoản...</div>
+            </div>
+        </section>
+
+        <!-- SECTION 2: CONTROL PANEL -->
+        <section class="control-section">
+            <div class="control-grid">
+                <!-- Transaction Form -->
+                <div class="glass-card form-card">
+                    <h3 class="card-title">Khởi Tạo Giao Dịch</h3>
+                    
+                    <div class="form-group">
+                        <label for="transfer-amount">Số tiền chuyển (VND)</label>
+                        <div class="input-wrapper">
+                            <input type="number" id="transfer-amount" value="100000" min="1000" step="10000">
+                            <span class="currency">đ</span>
+                        </div>
+                    </div>
+
+                    <div class="form-group toggle-group">
+                        <label class="switch-label">
+                            <span class="toggle-text">Giả lập lỗi tại người nhận (Receiver Failure)</span>
+                            <span class="toggle-desc">Khi bật, pha nhận tiền sẽ crash để kiểm chứng khả năng khôi phục/đền bù.</span>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="simulate-failure">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+
+                    <div class="action-buttons">
+                        <button class="btn btn-tcc" onclick="startTransfer('tcc')">
+                            <span class="btn-badge">Mode 1A</span>
+                            <strong>Global Transaction (Seata TCC)</strong>
+                            <span>Tạm khóa tài nguyên & Đổi cờ PENDING</span>
+                        </button>
+                        <button class="btn btn-at" onclick="startTransfer('at')">
+                            <span class="btn-badge">Mode 1B</span>
+                            <strong>Global Transaction (Seata AT)</strong>
+                            <span>Chạy ảo, thay đổi cờ & Đồng loạt commit</span>
+                        </button>
+                        <button class="btn btn-saga" onclick="startTransfer('saga')">
+                            <span class="btn-badge">Mode 2</span>
+                            <strong>Append Transaction (Saga Orchestration)</strong>
+                            <span>Ghi dữ liệu ngay, đền bù đồng bộ REST</span>
+                        </button>
+                        <button class="btn btn-kafka" onclick="startTransfer('saga-kafka')">
+                            <span class="btn-badge">Mode 3</span>
+                            <strong>Append Transaction (Saga Choreography - Kafka)</strong>
+                            <span>Ghi dữ liệu ngay, biên đạo bất đồng bộ Kafka</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Pattern Explainer -->
+                <div class="glass-card explainer-card">
+                    <h3 class="card-title">Cơ chế Hoạt động</h3>
+                    <div class="tabs">
+                        <button class="tab-btn active" onclick="switchTab('tcc-explain')">Seata TCC</button>
+                        <button class="tab-btn" onclick="switchTab('at-explain')">Seata AT</button>
+                        <button class="tab-btn" onclick="switchTab('saga-explain')">Saga Orchestration</button>
+                        <button class="tab-btn" onclick="switchTab('kafka-explain')">Saga Choreography</button>
+                    </div>
+                    
+                    <div class="tab-content" id="tcc-explain">
+                        <ul class="flow-steps">
+                            <li><span class="step-num">1</span> <strong>Try:</strong> Đóng băng ví gửi (`frozenBalance`), đăng ký giao dịch người nhận nháp. Đánh dấu cờ là <code>PENDING</code> (Chưa sẵn sàng sử dụng).</li>
+                            <li><span class="step-num">2</span> <strong>Confirm:</strong> Khi tất cả OK, khấu trừ ví đóng băng và cộng ví nhận. Trạng thái đổi sang <code>SUCCESS</code> (Cho phép sử dụng).</li>
+                            <li><span class="step-num">3</span> <strong>Cancel:</strong> Nếu có lỗi, giải phóng tiền đóng băng về ví khả dụng. Trạng thái đổi sang <code>CANCELLED</code>.</li>
+                        </ul>
+                    </div>
+
+                    <div class="tab-content hidden" id="at-explain">
+                        <ul class="flow-steps">
+                            <li><span class="step-num">1</span> <strong>Phase 1 (Execute):</strong> Trừ ví gửi, cộng ví nhận trực tiếp. Tự động lưu trữ ảnh số dư trước thay đổi (Before Image) vào bảng <code>undo_logs</code>.</li>
+                            <li><span class="step-num">2</span> <strong>Phase 2 Commit:</strong> Nếu thành công, dọn dẹp/đánh dấu bản ghi <code>undo_logs</code> thành <code>COMMITTED</code>. Giao dịch thành công.</li>
+                            <li><span class="step-num">3</span> <strong>Phase 2 Rollback:</strong> Nếu lỗi, lấy Before Image từ <code>undo_logs</code> đè hoàn nguyên ví gửi và ví nhận. Cập nhật trạng thái thành <code>ROLLED_BACK</code>.</li>
+                        </ul>
+                    </div>
+                    
+                    <div class="tab-content hidden" id="saga-explain">
+                        <ul class="flow-steps">
+                            <li><span class="step-num">1</span> <strong>Duyệt tập trung:</strong> Điều phối viên gọi đồng bộ từng bước. Bước 1 trừ ví gửi và COMMIT.</li>
+                            <li><span class="step-num">2</span> <strong>Lỗi & đền bù:</strong> Bước 2 (Receiver) lỗi. Điều phối viên kích hoạt giao dịch đền bù (Compensate): Cộng trả tiền người gửi và lưu log đền bù <code>COMPENSATED</code>.</li>
+                        </ul>
+                    </div>
+                    
+                    <div class="tab-content hidden" id="kafka-explain">
+                        <ul class="flow-steps">
+                            <li><span class="step-num">1</span> <strong>Duyệt phi tập trung:</strong> API phát sự kiện vào topic <code>transfer-requests</code> của Kafka.</li>
+                            <li><span class="step-num">2</span> <strong>Biên đạo (Choreography):</strong> Sender nhận request, trừ ví gửi và phát <code>SENDER_DEDUCTED</code>. Receiver nhận event, cộng ví nhận. Nếu lỗi, phát <code>RECEIVER_FAILED</code>.</li>
+                            <li><span class="step-num">3</span> <strong>Đền bù (Kafka):</strong> Sender nghe sự kiện <code>RECEIVER_FAILED</code>, tự động cộng hoàn lại tiền cho ví gửi và ghi log đền bù <code>COMPENSATED</code>.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 3: VISUAL TIMELINE & LIVE DB -->
+        <section class="results-section">
+            <div class="results-grid">
+                <!-- Visual Flow Tracker -->
+                <div class="glass-card flow-card">
+                    <h3 class="card-title">Trực Quan Hóa Luồng Thực Thi (Live Flow Tracker)</h3>
+                    <div id="flow-visualizer" class="flow-visualizer empty">
+                        Chọn một phương thức giao dịch để xem mô phỏng luồng...
+                    </div>
+                </div>
+
+                <!-- Database Logs -->
+                <div class="glass-card logs-card">
+                    <div class="card-header">
+                        <h3 class="card-title">Database Logs (transaction_logs)</h3>
+                        <span class="live-indicator">LIVE</span>
+                    </div>
+                    <div class="table-container">
+                        <table class="db-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Mô Hình</th>
+                                    <th>Pha / Bước</th>
+                                    <th>Số Tiền</th>
+                                    <th>Trạng Thái (Cờ)</th>
+                                    <th>Mô tả hoạt động chi tiết</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logs-table-body">
+                                <tr>
+                                    <td colspan="6" class="no-data">Chưa có nhật ký giao dịch nào được ghi nhận. Hãy thực hiện chuyển tiền!</td>
+                                </tr>
+                            </tbody>
+                    </div>
+                </div>
+
+                <!-- Undo Logs Live Database -->
+                <div class="glass-card logs-card">
+                    <div class="card-header">
+                        <h3 class="card-title">Database Undo Logs (undo_logs - Seata AT Mode Only)</h3>
+                        <span class="live-indicator">LIVE</span>
+                    </div>
+                    <div class="table-container">
+                        <table class="db-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>TX ID</th>
+                                    <th>Ví gửi (Trước)</th>
+                                    <th>Ví nhận (Trước)</th>
+                                    <th>Số tiền</th>
+                                    <th>Trạng thái (Cờ)</th>
+                                    <th>Thời gian ghi</th>
+                                </tr>
+                            </thead>
+                            <tbody id="undologs-table-body">
+                                <tr>
+                                    <td colspan="7" class="no-data">Không có bản ghi Undo Log hoạt động. Thực hiện giao dịch Seata AT để xem!</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Kafka Live Events Log -->
+                <div class="glass-card logs-card" style="grid-column: span 2;">
+                    <div class="card-header">
+                        <h3 class="card-title">Kafka Live Events Log (Real-time Message Broker Feed)</h3>
+                        <span class="live-indicator indicator-kafka">KAFKA</span>
+                    </div>
+                    <div class="table-container">
+                        <table class="db-table">
+                            <thead>
+                                <tr>
+                                    <th>Thời gian</th>
+                                    <th>Transaction ID</th>
+                                    <th>Topic / Event Type</th>
+                                    <th>Người Gửi (Sender)</th>
+                                    <th>Người Nhận (Receiver)</th>
+                                    <th>Số tiền</th>
+                                    <th>Giả lập lỗi</th>
+                                </tr>
+                            </thead>
+                            <tbody id="kafka-events-table-body">
+                                <tr>
+                                    <td colspan="7" class="no-data">Không có sự kiện Kafka nào được ghi nhận. Khởi chạy luồng Kafka Saga để xem!</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 - Demo Distributed Transaction Patterns (Seata TCC & Saga) | Phát triển bởi Antigravity</p>
+    </footer>
+
+    <!-- Script logic -->
+    <script>
+        const API_URL = '/api';
+        let activeTab = 'tcc-explain';
+
+        // Tải thông tin tài khoản và logs khi mở trang
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchAccounts();
+            fetchLogs();
+            fetchUndoLogs();
+            fetchKafkaEvents();
+            
+            // Tự động tải lại mỗi 3 giây để hiển thị real-time
+            setInterval(() => {
+                fetchAccounts();
+                fetchLogs();
+                fetchUndoLogs();
+                fetchKafkaEvents();
+            }, 3000);
+        });
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+            
+            event.target.classList.add('active');
+            document.getElementById(tabId).classList.remove('hidden');
+            activeTab = tabId;
+        }
+
+        async function fetchAccounts() {
+            try {
+                const response = await fetch(`${API_URL}/accounts`);
+                const accounts = await response.json();
+                
+                const container = document.getElementById('accounts-container');
+                container.innerHTML = '';
+                
+                accounts.forEach(acc => {
+                    const card = document.createElement('div');
+                    card.className = `account-card ${acc.id === 1 ? 'sender' : 'receiver'}`;
+                    
+                    const formattedActive = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(acc.activeBalance);
+                    const formattedFrozen = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(acc.frozenBalance);
+                    
+                    card.innerHTML = `
+                        <div class="acc-badge">${acc.id === 1 ? 'SENDER (NGUỒN)' : 'RECEIVER (ĐÍCH)'}</div>
+                        <h3>Tài khoản: ${acc.ownerName}</h3>
+                        <p class="acc-id">ID: <strong>${acc.id}</strong></p>
+                        <div class="balances">
+                            <div class="balance-item active-bal">
+                                <span class="bal-label">Số dư khả dụng (Active)</span>
+                                <span class="bal-val">${formattedActive}</span>
+                            </div>
+                            <div class="balance-item frozen-bal ${acc.frozenBalance > 0 ? 'highlight-frozen' : ''}">
+                                <span class="bal-label">Số dư đóng băng (Frozen)</span>
+                                <span class="bal-val">${formattedFrozen}</span>
+                            </div>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            } catch (err) {
+                console.error("Lỗi lấy thông tin tài khoản:", err);
+            }
+        }
+
+        async function fetchUndoLogs() {
+            try {
+                const response = await fetch(`${API_URL}/undologs`);
+                const logs = await response.json();
+                
+                const tbody = document.getElementById('undologs-table-body');
+                if (logs.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="7" class="no-data">Không có bản ghi Undo Log hoạt động. Thực hiện giao dịch Seata AT để xem!</td></tr>`;
+                    return;
+                }
+                
+                tbody.innerHTML = '';
+                logs.forEach(log => {
+                    const tr = document.createElement('tr');
+                    
+                    let statusClass = 'status-pending';
+                    if (log.status === 'COMMITTED') statusClass = 'status-success';
+                    else if (log.status === 'ROLLED_BACK') statusClass = 'status-cancelled';
+                    
+                    const senderBefore = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(log.senderBeforeBalance);
+                    const receiverBefore = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(log.receiverBeforeBalance);
+                    const formattedAmount = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(log.amount);
+                    
+                    tr.innerHTML = `
+                        <td><code>${log.id}</code></td>
+                        <td><code>${log.transactionId.substring(0, 8)}...</code></td>
+                        <td>${senderBefore}</td>
+                        <td>${receiverBefore}</td>
+                        <td>${formattedAmount}</td>
+                        <td><span class="status-badge ${statusClass}">${log.status}</span></td>
+                        <td>${new Date(log.createdAt).toLocaleTimeString()}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            } catch (err) {
+                console.error("Lỗi lấy thông tin undo logs:", err);
+            }
+        }
+
+        async function fetchLogs() {
+            try {
+                const response = await fetch(`${API_URL}/logs`);
+                const logs = await response.json();
+                
+                const tbody = document.getElementById('logs-table-body');
+                if (logs.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" class="no-data">Chưa có nhật ký giao dịch nào được ghi nhận. Hãy thực hiện chuyển tiền!</td></tr>`;
+                    return;
+                }
+                
+                tbody.innerHTML = '';
+                logs.forEach(log => {
+                    const tr = document.createElement('tr');
+                    
+                    let statusClass = 'status-pending';
+                    if (log.status === 'SUCCESS') statusClass = 'status-success';
+                    else if (log.status === 'CANCELLED') statusClass = 'status-cancelled';
+                    else if (log.status === 'COMPENSATED') statusClass = 'status-compensated';
+                    else if (log.status === 'FAILED') statusClass = 'status-failed';
+                    
+                    const formattedAmount = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(log.amount);
+                    
+                    tr.innerHTML = `
+                        <td><code>${log.id}</code></td>
+                        <td><span class="pattern-badge ${log.patternType.toLowerCase()}">${log.patternType}</span></td>
+                        <td><strong>${log.phase}</strong></td>
+                        <td>${formattedAmount}</td>
+                        <td><span class="status-badge ${statusClass}">${log.status}</span></td>
+                        <td class="log-desc">${log.description}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            } catch (err) {
+                console.error("Lỗi lấy thông tin logs:", err);
+            }
+        }
+
+        async function fetchKafkaEvents() {
+            try {
+                const response = await fetch(`${API_URL}/kafka/events`);
+                const events = await response.json();
+                
+                const tbody = document.getElementById('kafka-events-table-body');
+                if (events.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="7" class="no-data">Không có sự kiện Kafka nào được ghi nhận. Khởi chạy luồng Kafka Saga để xem!</td></tr>`;
+                    return;
+                }
+                
+                tbody.innerHTML = '';
+                events.forEach(evt => {
+                    const tr = document.createElement('tr');
+                    
+                    let typeClass = 'status-pending';
+                    if (evt.eventType === 'REQUEST_START' || evt.eventType === 'ORCHESTRATION_START') typeClass = 'status-pending';
+                    else if (evt.eventType === 'SENDER_DEDUCTED') typeClass = 'status-success';
+                    else if (evt.eventType === 'RECEIVER_FAILED') typeClass = 'status-failed';
+                    else if (evt.eventType === 'TRANSFER_COMPLETED' || evt.eventType === 'ORCHESTRATION_SUCCESS') typeClass = 'status-success';
+                    else if (evt.eventType === 'ROLLBACK') typeClass = 'status-compensated';
+                    
+                    const formattedAmount = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(evt.amount);
+                    const timeStr = new Date(evt.timestamp).toLocaleTimeString();
+                    
+                    tr.innerHTML = `
+                        <td>${timeStr}</td>
+                        <td><code>${evt.transactionId.substring(0, 8)}...</code></td>
+                        <td><span class="status-badge ${typeClass}">${evt.eventType}</span></td>
+                        <td>ID: ${evt.senderId} (Gửi)</td>
+                        <td>ID: ${evt.receiverId} (Nhận)</td>
+                        <td><strong>${formattedAmount}</strong></td>
+                        <td>${evt.simulateFailure ? '<span style="color: #ff6b6b; font-weight: bold;">CÓ</span>' : 'KHÔNG'}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            } catch (err) {
+                console.error("Lỗi lấy sự kiện Kafka:", err);
+            }
+        }
+
+        async function startTransfer(mode) {
+            const amount = document.getElementById('transfer-amount').value;
+            const simulateFailure = document.getElementById('simulate-failure').checked;
+            
+            const buttons = document.querySelectorAll('.action-buttons .btn');
+            buttons.forEach(btn => btn.disabled = true);
+
+            renderFlowVisualizer(mode, simulateFailure);
+            
+            try {
+                const response = await fetch(`${API_URL}/transfer/${mode}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        senderId: 1,
+                        receiverId: 2,
+                        amount: amount,
+                        simulateFailure: simulateFailure
+                    })
+                });
+                
+                const result = await response.json();
+                
+                // Cập nhật lại giao diện sau khi chạy xong
+                setTimeout(() => {
+                    fetchAccounts();
+                    fetchLogs();
+                    fetchUndoLogs();
+                    fetchKafkaEvents();
+                    updateFlowSuccess(mode, simulateFailure, result.message);
+                    buttons.forEach(btn => btn.disabled = false);
+                }, 2000); // Trì hoãn 2 giây để người dùng quan sát hiệu ứng chạy luồng
+                
+            } catch (err) {
+                console.error("Giao dịch gặp lỗi mạng/kỹ thuật:", err);
+                setTimeout(() => {
+                    fetchAccounts();
+                    fetchLogs();
+                    fetchUndoLogs();
+                    fetchKafkaEvents();
+                    updateFlowError(mode, simulateFailure, err.message);
+                    buttons.forEach(btn => btn.disabled = false);
+                }, 2000);
+            }
+        }
+
+        async function resetData() {
+            if (!confirm("Bạn có chắc chắn muốn reset toàn bộ dữ liệu về trạng thái ban đầu?")) return;
+            
+            try {
+                const response = await fetch(`${API_URL}/reset`, { method: 'POST' });
+                const result = await response.json();
+                
+                alert(result.message);
+                
+                // Clear visualizer
+                const vis = document.getElementById('flow-visualizer');
+                vis.className = "flow-visualizer empty";
+                vis.innerHTML = "Chọn một phương thức giao dịch để xem mô phỏng luồng...";
+                
+                fetchAccounts();
+                fetchLogs();
+                fetchUndoLogs();
+                fetchKafkaEvents();
+            } catch (err) {
+                console.error("Lỗi khi reset:", err);
+            }
+        }
+
+        function renderFlowVisualizer(mode, simulateFailure) {
+            const vis = document.getElementById('flow-visualizer');
+            vis.className = "flow-visualizer active";
+            
+            if (mode === 'tcc') {
+                vis.innerHTML = `
+                    <div class="flow-header">Mô phỏng Seata TCC (Global Transaction Coordinated)</div>
+                    <div class="flow-steps-visual">
+                        <div class="visual-step active" id="v-step-1">
+                            <div class="step-circle">1</div>
+                            <div class="step-label">Try (Khởi tạo)</div>
+                            <div class="step-sub">Đóng băng số dư người gửi (PENDING)<br>Tạo phiên nhận tiền nháp (PENDING)</div>
+                        </div>
+                        <div class="flow-line active-line" id="v-line-1"></div>
+                        <div class="visual-step" id="v-step-2">
+                            <div class="step-circle">2</div>
+                            <div class="step-label">${simulateFailure ? 'Cancel (Hủy bỏ)' : 'Confirm (Xác nhận)'}</div>
+                            <div class="step-sub">Chạy ảo qua các service... Đang xử lý...</div>
+                        </div>
+                    </div>
+                `;
+            } else if (mode === 'at') {
+                vis.innerHTML = `
+                    <div class="flow-header">Mô phỏng Seata AT Mode (Automatic Transaction)</div>
+                    <div class="flow-steps-visual">
+                        <div class="visual-step active" id="v-step-1">
+                            <div class="step-circle">1</div>
+                            <div class="step-label">Phase 1 (Execute)</div>
+                            <div class="step-sub">Trừ ví gửi, cộng ví nhận trực tiếp.<br>Ghi Before Image vào undo_logs.</div>
+                        </div>
+                        <div class="flow-line active-line" id="v-line-1"></div>
+                        <div class="visual-step" id="v-step-2">
+                            <div class="step-circle">2</div>
+                            <div class="step-label">${simulateFailure ? 'Phase 2 (Rollback)' : 'Phase 2 (Commit)'}</div>
+                            <div class="step-sub">Khởi chạy Phase 1... Đang chờ xử lý...</div>
+                        </div>
+                    </div>
+                `;
+            } else if (mode === 'saga') {
+                vis.innerHTML = `
+                    <div class="flow-header">Mô phỏng Saga Pattern (Append Transaction)</div>
+                    <div class="flow-steps-visual">
+                        <div class="visual-step active" id="v-step-1">
+                            <div class="step-circle">1</div>
+                            <div class="step-label">Action 1</div>
+                            <div class="step-sub">Trừ tiền trực tiếp người gửi<br>(COMMIT ngay lập tức)</div>
+                        </div>
+                        <div class="flow-line active-line" id="v-line-1"></div>
+                        <div class="visual-step" id="v-step-2">
+                            <div class="step-circle">2</div>
+                            <div class="step-label">Action 2 / Compensate</div>
+                            <div class="step-sub">Đang thực hiện chuyển sang bên nhận...</div>
+                        </div>
+                    </div>
+                `;
+            } else if (mode === 'saga-kafka') {
+                vis.innerHTML = `
+                    <div class="flow-header">Mô phỏng Kafka Event-Driven Saga (Choreography)</div>
+                    <div class="flow-steps-visual">
+                        <div class="visual-step active" id="v-step-1">
+                            <div class="step-circle">1</div>
+                            <div class="step-label">Kafka Producer & Step 1</div>
+                            <div class="step-sub">Phát event qua Kafka, trừ tiền trực tiếp ví gửi, emit SENDER_DEDUCTED</div>
+                        </div>
+                        <div class="flow-line active-line" id="v-line-1"></div>
+                        <div class="visual-step" id="v-step-2">
+                            <div class="step-circle">2</div>
+                            <div class="step-label">Kafka Consumer Step 2</div>
+                            <div class="step-sub">Nhận sự kiện qua Kafka topic, cộng tiền ví nhận hoặc phát RECEIVER_FAILED</div>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        function updateFlowSuccess(mode, simulateFailure, message) {
+            const step2 = document.getElementById('v-step-2');
+            const line1 = document.getElementById('v-line-1');
+            
+            if (!step2) return;
+            
+            step2.classList.add('active');
+            
+            if (mode === 'tcc') {
+                if (simulateFailure) {
+                    step2.classList.add('failed');
+                    step2.querySelector('.step-circle').innerHTML = '✗';
+                    step2.querySelector('.step-label').innerText = 'Cancel Phase (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="error-text">Hủy giao dịch do người nhận lỗi. Giải phóng tiền đóng băng thành công!</span>`;
+                } else {
+                    step2.classList.add('success');
+                    step2.querySelector('.step-circle').innerHTML = '✓';
+                    step2.querySelector('.step-label').innerText = 'Confirm Phase (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="success-text">Xác nhận thành công. Khấu trừ ví gửi, cộng ví nhận. Trạng thái: Cho phép sử dụng!</span>`;
+                }
+            } else if (mode === 'at') {
+                if (simulateFailure) {
+                    step2.classList.add('failed');
+                    step2.querySelector('.step-circle').innerHTML = '✗';
+                    step2.querySelector('.step-label').innerText = 'Phase 2 (Rollback)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="error-text">Lỗi xảy ra! Sử dụng Before Image từ undo_logs đè hoàn nguyên ví gửi và nhận thành công.</span>`;
+                } else {
+                    step2.classList.add('success');
+                    step2.querySelector('.step-circle').innerHTML = '✓';
+                    step2.querySelector('.step-label').innerText = 'Phase 2 (Commit)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="success-text">Commit thành công! Đổi trạng thái undo_log sang COMMITTED. Giao dịch hoàn tất.</span>`;
+                }
+            } else if (mode === 'saga') {
+                if (simulateFailure) {
+                    step2.classList.add('compensated');
+                    step2.querySelector('.step-circle').innerHTML = '↺';
+                    step2.querySelector('.step-label').innerText = 'Compensate (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="compensate-text">Bên nhận lỗi! Đã chạy transaction đền bù: Cộng trả lại tiền cho người gửi.</span>`;
+                } else {
+                    step2.classList.add('success');
+                    step2.querySelector('.step-circle').innerHTML = '✓';
+                    step2.querySelector('.step-label').innerText = 'Action 2 (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="success-text">Cộng tiền người nhận trực tiếp thành công. Hoàn thành Saga chuỗi!</span>`;
+                }
+            } else if (mode === 'saga-kafka') {
+                if (simulateFailure) {
+                    step2.classList.add('compensated');
+                    step2.querySelector('.step-circle').innerHTML = '↺';
+                    step2.querySelector('.step-label').innerText = 'Kafka Compensate (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="compensate-text">Bên nhận lỗi! Lắng nghe Kafka topic báo lỗi và đền bù cộng trả tiền cho người gửi thành công.</span>`;
+                } else {
+                    step2.classList.add('success');
+                    step2.querySelector('.step-circle').innerHTML = '✓';
+                    step2.querySelector('.step-label').innerText = 'Kafka Consumer Step 2 (Hoàn tất)';
+                    step2.querySelector('.step-sub').innerHTML = `<span class="success-text">Nhận sự kiện Kafka thành công, cộng tiền ví nhận trực tiếp. Kết thúc Saga!</span>`;
+                }
+            }
+        }
+
+        function updateFlowError(mode, simulateFailure, errorMsg) {
+            const step2 = document.getElementById('v-step-2');
+            if (step2) {
+                step2.classList.add('failed');
+                step2.querySelector('.step-circle').innerHTML = '✗';
+                step2.querySelector('.step-sub').innerHTML = `<span class="error-text">Gặp sự cố kết nối: ${errorMsg}</span>`;
+            }
+        }
+    </script>
+</body>
+</html>

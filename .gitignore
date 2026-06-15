@@ -1,0 +1,21 @@
+# Maven build output
+target/
+**/target/
+
+# IDE configurations
+.idea/
+*.iml
+*.iws
+*.ipr
+.classpath
+.project
+.settings/
+
+# Local Maven wrapper download directory
+.maven/
+
+# Spring boot and system log files
+*.log
+sender_err.log
+receiver_err.log
+coordinator_err.log
