@@ -39,16 +39,6 @@ Hệ thống được chia làm 3 dịch vụ độc lập chạy trên các c�
 
 ---
 
-## ⚡ Tạo Nhanh Dữ Liệu Mẫu (Populate Sample Data)
-
-Để giao diện Dashboard và các logs có đầy đủ dữ liệu trực quan ngay lập tức mà không cần bấm thủ công nhiều lần, hãy chạy script sau tại PowerShell:
-```powershell
-./populate_data.ps1
-```
-*Script sẽ làm sạch dữ liệu cũ và tự động gửi lần lượt **8 yêu cầu giao dịch mẫu** (cả thành công và thất bại) của 4 chế độ giao dịch để tạo lịch sử giao dịch trực quan.*
-
----
-
 ## 📖 Tài Liệu API & Thử Nghiệm API (Swagger UI)
 
 Swagger UI đã được tích hợp đầy đủ vào từng Microservice để bạn có thể xem đặc tả OpenAPI và chạy thử trực tiếp các REST API:
